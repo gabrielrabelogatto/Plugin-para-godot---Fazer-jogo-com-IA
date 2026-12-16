@@ -1,5 +1,5 @@
 @tool
-extends VBoxContainer
+extends MarginContainer
 
 const PatchParser = preload("res://addons/gemini_godot_studio/patch_parser.gd")
 const GameCopier = preload("res://addons/gemini_godot_studio/game_copier.gd")
@@ -23,18 +23,15 @@ var copy_status: Label
 
 func setup(p_plugin: EditorPlugin) -> void:
 	plugin = p_plugin
+	custom_minimum_size = Vector2(0, 260)
+	add_theme_constant_override("margin_left", 6)
+	add_theme_constant_override("margin_right", 6)
+	add_theme_constant_override("margin_top", 4)
+	add_theme_constant_override("margin_bottom", 4)
 	_build_ui()
 
 
 func _build_ui() -> void:
-	size_flags_vertical = Control.SIZE_EXPAND_FILL
-	size_flags_horizontal = Control.SIZE_EXPAND_FILL
-
-	var header := Label.new()
-	header.text = "⚡ Gemini Godot Studio"
-	header.add_theme_font_size_override("font_size", 15)
-	add_child(header)
-
 	var tabs := TabContainer.new()
 	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -45,18 +42,19 @@ func _build_ui() -> void:
 
 
 func _build_patch_tab() -> Control:
-	var root := VBoxContainer.new()
-	root.name = "⚡ Aplicar Patch"
-	root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var split := HSplitContainer.new()
+	split.name = "⚡ Aplicar Patch"
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
-	var hint := Label.new()
-	hint.text = "Cole o código GodotPatch abaixo (@file, @node, @img, @prop):"
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	root.add_child(hint)
+	# Esquerda: Botões + Editor de Código
+	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.size_flags_stretch_ratio = 1.6
+	split.add_child(left)
 
-	# Action buttons row
 	var row := HBoxContainer.new()
-	root.add_child(row)
+	left.add_child(row)
 
 	var btn_paste := Button.new()
 	btn_paste.text = "📋 Colar"
@@ -77,8 +75,7 @@ func _build_patch_tab() -> Control:
 	row.add_child(btn_apply)
 
 	var btn_clear := Button.new()
-	btn_clear.text = "🗑"
-	btn_clear.tooltip_text = "Limpar campo"
+	btn_clear.text = "🗑 Limpar"
 	btn_clear.pressed.connect(func():
 		patch_edit.text = ""
 		_scan_images_from_text()
@@ -87,90 +84,95 @@ func _build_patch_tab() -> Control:
 
 	patch_edit = CodeEdit.new()
 	patch_edit.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	patch_edit.custom_minimum_size = Vector2(0, 220)
-	patch_edit.placeholder_text = "@img player_img \"Sprite do jogador\"\n@node Player CharacterBody2D pos=200,300\n@node Player/Sprite Sprite2D img=player_img"
+	patch_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	patch_edit.placeholder_text = "Cole aqui o código GodotPatch (@img, @file ... @end, @node, @prop)..."
 	patch_edit.text_changed.connect(_scan_images_from_text)
-	root.add_child(patch_edit)
+	left.add_child(patch_edit)
 
-	# Dynamic @img prompt section
+	# Direita: Imagens (@img) + Log
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.size_flags_stretch_ratio = 1.0
+	split.add_child(right)
+
 	var img_header := Label.new()
-	img_header.text = "🖼 Imagens detectadas (@img) — cole com Ctrl+V:"
-	root.add_child(img_header)
+	img_header.text = "🖼 Imagens (@img) — cole com Ctrl+V:"
+	right.add_child(img_header)
 
 	var img_scroll := ScrollContainer.new()
-	img_scroll.custom_minimum_size = Vector2(0, 95)
-	root.add_child(img_scroll)
+	img_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right.add_child(img_scroll)
 
 	images_box = VBoxContainer.new()
 	images_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	img_scroll.add_child(images_box)
 
-	# Status / Log output
+	var log_title := Label.new()
+	log_title.text = "Log:"
+	right.add_child(log_title)
+
 	log_label = RichTextLabel.new()
-	log_label.custom_minimum_size = Vector2(0, 110)
+	log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	log_label.bbcode_enabled = true
 	log_label.scroll_following = true
 	log_label.text = "[color=#94a3b8]Pronto! Cole um patch e clique em Validar ou Aplicar.[/color]"
-	root.add_child(log_label)
+	right.add_child(log_label)
 
-	return root
+	return split
 
 
 func _build_copy_tab() -> Control:
-	var root := VBoxContainer.new()
-	root.name = "📤 Copiar Jogo"
-	root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var split := HSplitContainer.new()
+	split.name = "📤 Copiar Jogo"
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
-	var info := Label.new()
-	info.text = "Copia a estrutura do seu jogo Godot de forma super leve para enviar no chat:"
-	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	root.add_child(info)
+	var left := VBoxContainer.new()
+	left.custom_minimum_size = Vector2(260, 0)
+	split.add_child(left)
 
 	chk_tree = CheckBox.new()
 	chk_tree.text = "Árvore de Nós da cena aberta"
 	chk_tree.button_pressed = true
-	root.add_child(chk_tree)
+	left.add_child(chk_tree)
 
 	chk_scripts = CheckBox.new()
 	chk_scripts.text = "Código dos scripts (.gd)"
 	chk_scripts.button_pressed = true
-	root.add_child(chk_scripts)
+	left.add_child(chk_scripts)
 
 	chk_assets = CheckBox.new()
 	chk_assets.text = "Lista de cenas e assets"
 	chk_assets.button_pressed = true
-	root.add_child(chk_assets)
+	left.add_child(chk_assets)
 
 	chk_compact = CheckBox.new()
-	chk_compact.text = "Modo ultra-leve (só assinaturas de funções)"
+	chk_compact.text = "Modo ultra-leve (só assinaturas)"
 	chk_compact.button_pressed = false
-	root.add_child(chk_compact)
-
-	var btn_row := HBoxContainer.new()
-	root.add_child(btn_row)
+	left.add_child(chk_compact)
 
 	var btn_copy := Button.new()
 	btn_copy.text = "📋 Copiar Jogo (Ctrl+C)"
-	btn_copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_copy.pressed.connect(_on_copy_game_pressed)
-	btn_row.add_child(btn_copy)
+	left.add_child(btn_copy)
 
 	var btn_save := Button.new()
-	btn_save.text = "💾 Salvar .txt"
+	btn_save.text = "💾 Salvar res://game_snapshot.txt"
 	btn_save.pressed.connect(_on_save_snapshot_pressed)
-	btn_row.add_child(btn_save)
+	left.add_child(btn_save)
 
 	copy_status = Label.new()
-	copy_status.text = ""
-	root.add_child(copy_status)
+	copy_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	left.add_child(copy_status)
 
 	copy_preview = TextEdit.new()
+	copy_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	copy_preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	copy_preview.editable = false
 	copy_preview.placeholder_text = "A prévia do snapshot copiado aparece aqui..."
-	root.add_child(copy_preview)
+	split.add_child(copy_preview)
 
-	return root
+	return split
 
 
 func _scan_images_from_text() -> void:
@@ -257,7 +259,6 @@ func _save_and_bind_image(var_name: String, img: Image) -> void:
 	ei.get_resource_filesystem().scan()
 	_log("[color=#34d399]✓ Imagem salva em %s (%dx%d)![/color]" % [save_res, img.get_width(), img.get_height()])
 
-	# Aplica automaticamente nos nós da cena aberta que estavam esperando essa variável
 	var root := ei.get_edited_scene_root()
 	if root != null:
 		var tex := ImageTexture.create_from_image(img)
@@ -307,7 +308,7 @@ func _on_copy_game_pressed() -> void:
 	DisplayServer.clipboard_set(snap)
 	copy_preview.text = snap
 	var kb := float(snap.to_utf8_buffer().size()) / 1024.0
-	copy_status.text = "✓ Copiado! %.1f KB (%d caracteres) — já pode colar no chat." % [kb, snap.length()]
+	copy_status.text = "✓ Copiado! %.1f KB (%d caracteres)." % [kb, snap.length()]
 
 
 func _on_save_snapshot_pressed() -> void:
