@@ -2,14 +2,18 @@
 class_name GeminiPatchParser
 extends RefCounted
 
-## Linguagem super simples GodotPatch:
+## Linguagem super simples GodotPatch (v1.2):
 ##   @img <var_name> "Descrição opcional"
 ##   @file res://caminho/script.gd
 ##   ...código...
 ##   @end
-##   @node <Caminho/Do/No> <TipoGodot> [pos=x,y] [scale=x,y] [size=w,h] [text="..."] [color=#HEX] [script=res://...] [img=var] [rect_collider=w,h] [circle_collider=r]
-##   @prop <Caminho/Do/No> <propriedade> <valor>
-##   @del_node <Caminho/Do/No>
+##   @scene res://Cenas/Fase1.tscn [TipoRaiz=Node2D]
+##   ...nós (@node / @instance) salvos direto nessa cena .tscn...
+##   @end_scene
+##   @node <Caminho> <TipoGodot> [pos=x,y] [scale=x,y] [fit=56] [size=w,h] [text="..."] [color=#HEX] [script=res://...] [img=var] [rect_collider=w,h] [circle_collider=r]
+##   @instance <Caminho> res://Cenas/Prefab.tscn [pos=x,y] [scale=x,y]
+##   @prop <CaminhoNo> <propriedade> <valor>
+##   @del_node <CaminhoNo>
 ##   @del_file res://caminho/arquivo
 
 
@@ -21,6 +25,10 @@ static func parse(patch_text: String) -> Dictionary:
 
 	var lines := patch_text.replace("\r\n", "\n").split("\n")
 	var i := 0
+	var active_scene_ops: Array = []
+	var active_scene_path := ""
+	var active_scene_root_type := "Node2D"
+
 	while i < lines.size():
 		var raw := lines[i]
 		var trimmed := raw.strip_edges()
@@ -30,22 +38,49 @@ static func parse(patch_text: String) -> Dictionary:
 			i += 1
 			continue
 
+		if trimmed.begins_with("@scene "):
+			if not active_scene_path.is_empty():
+				ops.append({
+					"op": "scene",
+					"path": active_scene_path,
+					"root_type": active_scene_root_type,
+					"sub_ops": active_scene_ops.duplicate(),
+				})
+				active_scene_ops.clear()
+			var toks := _tokenize(trimmed.substr(7))
+			if toks.is_empty():
+				errors.append("Linha %d: use @scene res://Cenas/Nome.tscn [TipoRaiz]." % line_no)
+			else:
+				active_scene_path = toks[0] if toks[0].begins_with("res://") else ("res://" + toks[0].trim_prefix("/"))
+				active_scene_root_type = toks[1] if toks.size() >= 2 else "Node2D"
+			i += 1
+			continue
+
+		if trimmed == "@end_scene":
+			if not active_scene_path.is_empty():
+				ops.append({
+					"op": "scene",
+					"path": active_scene_path,
+					"root_type": active_scene_root_type,
+					"sub_ops": active_scene_ops.duplicate(),
+				})
+				active_scene_ops.clear()
+				active_scene_path = ""
+			i += 1
+			continue
+
 		if trimmed.begins_with("@file "):
 			var path := trimmed.substr(6).strip_edges().trim_prefix("\"").trim_suffix("\"")
 			if not path.begins_with("res://"):
 				path = "res://" + path.trim_prefix("/")
 			var body_lines := PackedStringArray()
 			i += 1
-			var closed := false
 			while i < lines.size():
 				if lines[i].strip_edges() == "@end":
-					closed = true
 					i += 1
 					break
 				body_lines.append(lines[i])
 				i += 1
-			if not closed:
-				errors.append("Linha %d: bloco '@file %s' não foi fechado com '@end'." % [line_no, path])
 			ops.append({
 				"op": "file",
 				"path": path,
@@ -77,24 +112,41 @@ static func parse(patch_text: String) -> Dictionary:
 			var node_type: String = toks[1]
 			if not ClassDB.class_exists(node_type):
 				errors.append("Linha %d: tipo de nó Godot desconhecido '%s'." % [line_no, node_type])
-			var attrs: Dictionary = {}
-			for t_idx in range(2, toks.size()):
-				var tok: String = toks[t_idx]
-				var eq := tok.find("=")
-				if eq != -1:
-					var k := tok.substr(0, eq).strip_edges()
-					var v := tok.substr(eq + 1).strip_edges().trim_prefix("\"").trim_suffix("\"")
-					attrs[k] = v
-					if k == "img" and not v.is_empty() and not seen_imgs.has(v):
-						seen_imgs[v] = true
-						image_vars.append({"name": v, "desc": "Usada no nó '%s'" % node_path})
-			ops.append({
+			var attrs := _parse_attrs(toks, 2, node_path, seen_imgs, image_vars)
+			var op_dict := {
 				"op": "node",
 				"path": node_path,
 				"type": node_type,
 				"attrs": attrs,
 				"line": line_no,
-			})
+			}
+			if not active_scene_path.is_empty():
+				active_scene_ops.append(op_dict)
+			else:
+				ops.append(op_dict)
+			i += 1
+			continue
+
+		if trimmed.begins_with("@instance "):
+			var toks := _tokenize(trimmed.substr(10))
+			if toks.size() < 2:
+				errors.append("Linha %d: use @instance <Caminho> res://Cenas/Prefab.tscn [pos=x,y]." % line_no)
+				i += 1
+				continue
+			var node_path: String = toks[0]
+			var scene_res: String = toks[1] if toks[1].begins_with("res://") else ("res://" + toks[1].trim_prefix("/"))
+			var attrs := _parse_attrs(toks, 2, node_path, seen_imgs, image_vars)
+			var op_dict := {
+				"op": "instance",
+				"path": node_path,
+				"scene_res": scene_res,
+				"attrs": attrs,
+				"line": line_no,
+			}
+			if not active_scene_path.is_empty():
+				active_scene_ops.append(op_dict)
+			else:
+				ops.append(op_dict)
 			i += 1
 			continue
 
@@ -103,13 +155,17 @@ static func parse(patch_text: String) -> Dictionary:
 			if toks.size() < 3:
 				errors.append("Linha %d: use @prop <CaminhoNo> <propriedade> <valor>." % line_no)
 			else:
-				ops.append({
+				var op_dict := {
 					"op": "prop",
 					"path": toks[0],
 					"prop": toks[1],
 					"value": toks[2],
 					"line": line_no,
-				})
+				}
+				if not active_scene_path.is_empty():
+					active_scene_ops.append(op_dict)
+				else:
+					ops.append(op_dict)
 			i += 1
 			continue
 
@@ -130,6 +186,14 @@ static func parse(patch_text: String) -> Dictionary:
 		errors.append("Linha %d: comando não reconhecido '%s'." % [line_no, trimmed.left(32)])
 		i += 1
 
+	if not active_scene_path.is_empty():
+		ops.append({
+			"op": "scene",
+			"path": active_scene_path,
+			"root_type": active_scene_root_type,
+			"sub_ops": active_scene_ops.duplicate(),
+		})
+
 	return {
 		"ops": ops,
 		"image_vars": image_vars,
@@ -137,18 +201,32 @@ static func parse(patch_text: String) -> Dictionary:
 	}
 
 
+static func _parse_attrs(toks: Array[String], start_idx: int, node_path: String, seen_imgs: Dictionary, image_vars: Array[Dictionary]) -> Dictionary:
+	var attrs: Dictionary = {}
+	for t_idx in range(start_idx, toks.size()):
+		var tok: String = toks[t_idx]
+		var eq := tok.find("=")
+		if eq != -1:
+			var k := tok.substr(0, eq).strip_edges()
+			var v := tok.substr(eq + 1).strip_edges().trim_prefix("\"").trim_suffix("\"")
+			attrs[k] = v
+			if k == "img" and not v.is_empty() and not seen_imgs.has(v):
+				seen_imgs[v] = true
+				image_vars.append({"name": v, "desc": "Usada no nó '%s'" % node_path})
+	return attrs
+
+
 static func apply(plugin: EditorPlugin, parsed: Dictionary) -> Array[String]:
 	var logs: Array[String] = []
 	var ei := plugin.get_editor_interface()
 	var ops: Array = parsed.get("ops", [])
 
-	# 1. Primeiro cria/atualiza/remove arquivos (para que scripts existam antes de anexar aos nós)
+	# 1. Arquivos primeiro
 	var touched_files := false
 	for item in ops:
 		if item.op == "file":
 			var path: String = item.path
-			var dir_path := path.get_base_dir()
-			DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir_path))
+			DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
 			var f := FileAccess.open(path, FileAccess.WRITE)
 			if f:
 				f.store_string(item.content)
@@ -158,50 +236,34 @@ static func apply(plugin: EditorPlugin, parsed: Dictionary) -> Array[String]:
 			else:
 				logs.append("✗ Erro ao salvar arquivo: %s" % path)
 		elif item.op == "del_file":
-			var abs_p := ProjectSettings.globalize_path(item.path)
 			if FileAccess.file_exists(item.path):
-				DirAccess.remove_absolute(abs_p)
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(item.path))
 				touched_files = true
 				logs.append("🗑 Arquivo removido: %s" % item.path)
+
+	# 2. Cenas .tscn independentes (@scene ... @end_scene)
+	for item in ops:
+		if item.op == "scene":
+			_build_and_save_scene(item.path, item.root_type, item.sub_ops, logs)
+			touched_files = true
 
 	if touched_files:
 		ei.get_resource_filesystem().scan()
 
-	# 2. Aplica operações na cena aberta
+	# 3. Operações na cena aberta no editor
 	var scene_root := ei.get_edited_scene_root()
 	var needs_scene := false
 	for item in ops:
-		if item.op in ["node", "prop", "del_node"]:
+		if item.op in ["node", "instance", "prop", "del_node"]:
 			needs_scene = true
 			break
 
 	if needs_scene and scene_root == null:
-		logs.append("⚠ Nenhuma cena aberta! Crie ou abra uma Cena 2D na Godot antes de adicionar nós.")
+		logs.append("⚠ Nenhuma cena aberta! Abra uma Cena 2D na Godot antes de editar nós.")
 		return logs
 
 	for item in ops:
-		if item.op == "node":
-			var target := _ensure_node(scene_root, item.path, item.type)
-			if target == null:
-				logs.append("✗ Não foi possível criar nó '%s' (%s)" % [item.path, item.type])
-				continue
-			_apply_node_attrs(target, item.attrs, logs)
-			logs.append("✓ Nó aplicado: %s (%s)" % [item.path, item.type])
-
-		elif item.op == "prop":
-			var target := scene_root.get_node_or_null(item.path)
-			if target == null:
-				logs.append("⚠ Nó não encontrado para @prop: %s" % item.path)
-			else:
-				target.set(item.prop, _parse_variant(item.value))
-				logs.append("✓ Prop %s.%s = %s" % [item.path, item.prop, item.value])
-
-		elif item.op == "del_node":
-			var target := scene_root.get_node_or_null(item.path)
-			if target != null and target != scene_root:
-				target.get_parent().remove_child(target)
-				target.queue_free()
-				logs.append("🗑 Nó removido: %s" % item.path)
+		_apply_tree_op(scene_root, item, logs)
 
 	if needs_scene and scene_root != null:
 		ei.mark_scene_as_unsaved()
@@ -209,15 +271,64 @@ static func apply(plugin: EditorPlugin, parsed: Dictionary) -> Array[String]:
 	return logs
 
 
-static func _ensure_node(scene_root: Node, rel_path: String, type_name: String) -> Node:
-	var existing := scene_root.get_node_or_null(rel_path)
-	if existing != null:
-		return existing
+static func _build_and_save_scene(scene_path: String, root_type: String, sub_ops: Array, logs: Array[String]) -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(scene_path.get_base_dir()))
+	var root_inst := ClassDB.instantiate(root_type)
+	if not (root_inst is Node):
+		logs.append("✗ Tipo raiz inválido para cena '%s': %s" % [scene_path, root_type])
+		return
+	var root: Node = root_inst
+	root.name = scene_path.get_file().get_basename()
 
+	for sub in sub_ops:
+		if sub.op == "node" and sub.path == ".":
+			_apply_node_attrs(root, sub.attrs, logs)
+		else:
+			_apply_tree_op(root, sub, logs)
+
+	var packed := PackedScene.new()
+	var err := packed.pack(root)
+	if err == OK:
+		err = ResourceSaver.save(packed, scene_path)
+	root.queue_free()
+
+	if err == OK:
+		logs.append("🎬 Cena salva: %s" % scene_path)
+	else:
+		logs.append("✗ Erro ao salvar cena %s (código %d)" % [scene_path, err])
+
+
+static func _apply_tree_op(scene_root: Node, item: Dictionary, logs: Array[String]) -> void:
+	match item.op:
+		"node":
+			var target := _ensure_node(scene_root, item.path, item.type)
+			if target == null:
+				logs.append("✗ Não foi possível criar nó '%s' (%s)" % [item.path, item.type])
+				return
+			_apply_node_attrs(target, item.attrs, logs)
+			logs.append("✓ Nó: %s (%s)" % [item.path, item.type])
+		"instance":
+			var target := _ensure_instance(scene_root, item.path, item.scene_res, logs)
+			if target != null:
+				_apply_node_attrs(target, item.attrs, logs)
+				logs.append("✓ Instância: %s <- %s" % [item.path, item.scene_res])
+		"prop":
+			var target := scene_root if item.path == "." else scene_root.get_node_or_null(item.path)
+			if target == null:
+				logs.append("⚠ Nó não encontrado para @prop: %s" % item.path)
+			else:
+				target.set(item.prop, _parse_variant(item.value))
+				logs.append("✓ Prop %s.%s = %s" % [item.path, item.prop, item.value])
+		"del_node":
+			var target := scene_root.get_node_or_null(item.path)
+			if target != null and target != scene_root:
+				target.get_parent().remove_child(target)
+				target.queue_free()
+				logs.append("🗑 Nó removido: %s" % item.path)
+
+
+static func _ensure_parent(scene_root: Node, rel_path: String) -> Array:
 	var parts := rel_path.split("/", false)
-	if parts.is_empty():
-		return scene_root
-
 	var parent: Node = scene_root
 	for idx in range(parts.size() - 1):
 		var seg := parts[idx]
@@ -228,8 +339,18 @@ static func _ensure_node(scene_root: Node, rel_path: String, type_name: String) 
 			parent.add_child(child)
 			child.owner = scene_root
 		parent = child
+	return [parent, parts[parts.size() - 1]]
 
-	var leaf_name := parts[parts.size() - 1]
+
+static func _ensure_node(scene_root: Node, rel_path: String, type_name: String) -> Node:
+	if rel_path == ".":
+		return scene_root
+	var existing := scene_root.get_node_or_null(rel_path)
+	if existing != null:
+		return existing
+	var res := _ensure_parent(scene_root, rel_path)
+	var parent: Node = res[0]
+	var leaf_name: String = res[1]
 	var inst := ClassDB.instantiate(type_name)
 	if not (inst is Node):
 		return null
@@ -240,8 +361,43 @@ static func _ensure_node(scene_root: Node, rel_path: String, type_name: String) 
 	return node
 
 
+static func _ensure_instance(scene_root: Node, rel_path: String, scene_res: String, logs: Array[String]) -> Node:
+	var existing := scene_root.get_node_or_null(rel_path)
+	if existing != null:
+		return existing
+	if not FileAccess.file_exists(scene_res):
+		logs.append("⚠ Cena não encontrada para @instance: %s" % scene_res)
+		return null
+	var packed := ResourceLoader.load(scene_res, "", ResourceLoader.CACHE_MODE_REPLACE) as PackedScene
+	if packed == null:
+		logs.append("✗ Não foi possível carregar cena: %s" % scene_res)
+		return null
+	var res := _ensure_parent(scene_root, rel_path)
+	var parent: Node = res[0]
+	var leaf_name: String = res[1]
+	var inst := packed.instantiate()
+	inst.name = leaf_name
+	parent.add_child(inst)
+	inst.owner = scene_root
+	return inst
+
+
 static func _apply_node_attrs(node: Node, attrs: Dictionary, logs: Array[String]) -> void:
+	# Aplica img antes de fit para que a textura já exista ao calcular a escala no editor!
+	if attrs.has("img"):
+		var val: String = attrs["img"]
+		var img_path := "res://assets/%s.png" % val
+		if FileAccess.file_exists(img_path):
+			var tex := ResourceLoader.load(img_path, "", ResourceLoader.CACHE_MODE_REPLACE)
+			if tex and "texture" in node:
+				node.set("texture", tex)
+		else:
+			node.set_meta("gemini_img_var", val)
+			logs.append("🖼 Imagem '%s' pendente — cole na aba Imagens!" % val)
+
 	for key in attrs.keys():
+		if key == "img":
+			continue
 		var val: String = attrs[key]
 		match key:
 			"pos":
@@ -252,6 +408,15 @@ static func _apply_node_attrs(node: Node, attrs: Dictionary, logs: Array[String]
 				var v2 := _parse_vec2(val)
 				if node is Node2D or node is Control:
 					node.set("scale", v2)
+			"fit":
+				var target_px := val.to_float()
+				if target_px > 0.0 and "texture" in node and node.get("texture") != null:
+					var tex: Texture2D = node.get("texture")
+					var sz := tex.get_size()
+					var max_side := maxf(sz.x, sz.y)
+					if max_side > 0.0:
+						var s := target_px / max_side
+						node.set("scale", Vector2(s, s))
 			"size":
 				var v2 := _parse_vec2(val)
 				if node is Control:
@@ -275,15 +440,6 @@ static func _apply_node_attrs(node: Node, attrs: Dictionary, logs: Array[String]
 						logs.append("⚠ Não foi possível carregar script: %s" % spath)
 				else:
 					logs.append("⚠ Script não encontrado: %s" % spath)
-			"img":
-				var img_path := "res://assets/%s.png" % val
-				if FileAccess.file_exists(img_path):
-					var tex := ResourceLoader.load(img_path, "", ResourceLoader.CACHE_MODE_REPLACE)
-					if tex and "texture" in node:
-						node.set("texture", tex)
-				else:
-					node.set_meta("gemini_img_var", val)
-					logs.append("🖼 Imagem '%s' pendente — cole na aba Imagens!" % val)
 			"rect_collider":
 				if node is CollisionShape2D:
 					var shape := RectangleShape2D.new()
